@@ -134,6 +134,58 @@ Here's what you can expect from aws-vault
 | `aws-vault exec bar-role2`               | session-token + role + role | session-token | Yes |
 | `aws-vault exec bar-role2 --no-session`  | role + role                 | role          | Yes |
 
+## Native Virtual MFA
+
+AWS Vault can store TOTP (Time-based One-Time Password) secrets and automatically generate MFA codes, eliminating the need for a separate authenticator app.
+
+### Setup
+
+1. When creating a virtual MFA device in AWS IAM, choose "Show secret key" instead of scanning the QR code
+2. Add the secret to aws-vault:
+   ```shell
+   $ aws-vault mfa add jonsmith
+   Enter TOTP secret: JBSWY3DPEHPK3PXP...
+   Test code generated: 123456
+   Does this code match? (yes/no): yes
+   MFA secret added successfully for profile "jonsmith"
+   ```
+
+3. Use the native prompt driver to automatically generate codes:
+   ```shell
+   $ aws-vault exec jonsmith --prompt=native -- aws s3 ls
+   ```
+
+   Or set it as default:
+   ```shell
+   $ export AWS_VAULT_PROMPT=native
+   $ aws-vault exec jonsmith -- aws s3 ls
+   ```
+
+### MFA Management Commands
+
+```shell
+# Add a TOTP secret for a profile
+$ aws-vault mfa add <profile>
+
+# Generate a TOTP code manually
+$ aws-vault mfa code <profile>
+123456
+
+# List profiles with MFA secrets
+$ aws-vault mfa list
+Profiles with MFA secrets:
+  jonsmith (current code: 123456)
+
+# Remove a TOTP secret
+$ aws-vault mfa remove <profile>
+```
+
+### Security
+
+- TOTP secrets are stored in your OS keyring with the same encryption as AWS credentials
+- Secrets never leave your machine
+- Codes are generated on-demand and expire every 30 seconds (standard TOTP behavior)
+
 ## Development
 
 The [macOS release builds](https://github.com/99designs/aws-vault/releases) are code-signed to avoid extra prompts in Keychain. You can verify this with:

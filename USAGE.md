@@ -429,6 +429,139 @@ role_arn = arn:aws:iam::33333333333:role/role2
 include_profile = jon
 ```
 
+## Native Virtual MFA
+
+AWS Vault can store TOTP (Time-based One-Time Password) secrets in your OS keyring and automatically generate MFA codes, eliminating the need for a separate authenticator app like Google Authenticator or Authy.
+
+### Setting Up Native MFA
+
+1. **Create a virtual MFA device in AWS IAM**:
+   - Log into the AWS Console
+   - Navigate to IAM → Users → Select your user → Security credentials
+   - Under "Multi-factor authentication (MFA)", click "Assign MFA device"
+   - Select "Virtual MFA device"
+   - Instead of showing the QR code, click "Show secret key" and copy the key
+
+2. **Add the TOTP secret to aws-vault**:
+   ```shell
+   $ aws-vault mfa add myprofile
+   Please enter your TOTP secret key.
+   You can paste:
+     - The base32 secret key from AWS IAM (e.g., JBSWY3DPEHPK3PXP)
+     - An otpauth:// URI (e.g., otpauth://totp/...)
+
+   Enter TOTP secret: JBSWY3DPEHPK3PXP...
+
+   Test code generated: 123456
+   Please verify this matches your authenticator app before continuing.
+   Does this code match? (yes/no): yes
+
+   MFA secret added successfully for profile "myprofile"
+   You can now use --prompt=native to automatically generate MFA codes.
+   ```
+
+3. **Complete MFA setup in AWS**:
+   - Enter two consecutive MFA codes in the AWS Console to complete setup
+   - Use `aws-vault mfa code myprofile` to generate codes (they refresh every 30 seconds)
+
+### Using Native MFA
+
+Once configured, you can use the `native` prompt driver to automatically generate MFA codes:
+
+```shell
+# Use --prompt=native flag
+$ aws-vault exec myprofile --prompt=native -- aws s3 ls
+
+# Or set it as the default
+$ export AWS_VAULT_PROMPT=native
+$ aws-vault exec myprofile -- aws s3 ls
+```
+
+When using `--prompt=native`, aws-vault will:
+1. Retrieve the TOTP secret from your OS keyring
+2. Generate the current MFA code automatically
+3. Use it to authenticate with AWS STS
+4. Cache the session so you don't need MFA again until it expires
+
+### MFA Management Commands
+
+**Add a TOTP secret**:
+```shell
+$ aws-vault mfa add <profile>
+```
+Accepts base32 secret keys or otpauth:// URIs.
+
+**Generate a TOTP code**:
+```shell
+$ aws-vault mfa code <profile>
+123456
+```
+Useful for manual AWS Console login or verification.
+
+**List profiles with MFA secrets**:
+```shell
+$ aws-vault mfa list
+Profiles with MFA secrets:
+  myprofile (current code: 123456)
+  production (current code: 789012)
+```
+
+**Remove a TOTP secret**:
+```shell
+$ aws-vault mfa remove <profile>
+```
+
+### Integration with aws-vault list
+
+The `aws-vault list` command shows which profiles have native MFA configured:
+
+```shell
+$ aws-vault list
+Profile      Credentials  Sessions  MFA
+=======      ===========  ========  ===
+myprofile    myprofile    -         native
+production   production   -         -
+```
+
+### Security Considerations
+
+- **Secure Storage**: TOTP secrets are stored in your OS keyring with the same encryption as AWS credentials (macOS Keychain, Windows Credential Manager, GNOME Keyring, etc.)
+- **Local Generation**: MFA codes are generated locally on your machine; secrets never leave your device
+- **Standard TOTP**: Uses RFC 6238 compliant TOTP with 6-digit codes and 30-second intervals
+- **No Network Required**: Code generation works offline
+- **Session Caching**: MFA codes are used to create AWS sessions which are cached, so you don't need to generate a code for every command
+
+### Comparison with Other Prompt Drivers
+
+| Prompt Driver | Description | MFA Code Source |
+|---------------|-------------|-----------------|
+| `terminal` (default) | Prompts in terminal | Manual entry required |
+| `native` | Automatic generation | Stored in aws-vault keyring |
+| `pass` | Pass password manager | `pass otp` command |
+| `ykman` | YubiKey hardware | YubiKey OATH applet |
+| `osascript` | macOS GUI dialog | Manual entry required |
+| `zenity` / `kdialog` | Linux GUI dialogs | Manual entry required |
+
+The `native` driver is the most seamless option as it requires no external tools and no manual code entry.
+
+### Troubleshooting
+
+**"Profile does not have an MFA secret"**:
+- Run `aws-vault mfa add <profile>` to add the secret
+
+**"Failed to generate TOTP code"**:
+- Ensure the secret was entered correctly
+- Try removing and re-adding: `aws-vault mfa remove <profile>` then `aws-vault mfa add <profile>`
+
+**"MFA code not accepted by AWS"**:
+- Check your system clock is synchronized (TOTP is time-based)
+- Verify the secret matches what's in AWS IAM
+- Generate a test code with `aws-vault mfa code <profile>` and verify it matches other authenticators
+
+**Codes don't match other authenticators**:
+- TOTP codes are time-based; ensure all devices have accurate time
+- Check for clock skew on your system
+
 ## AWS Single Sign-On (AWS SSO)
 
 _AWS IAM Identity Center provides single sign on, and was previously known as AWS SSO._

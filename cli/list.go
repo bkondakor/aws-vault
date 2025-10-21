@@ -78,6 +78,7 @@ func ListCommand(input ListCommandInput, awsConfigFile *vault.ConfigFile, keyrin
 	credentialKeyring := &vault.CredentialKeyring{Keyring: keyring}
 	oidcTokenKeyring := &vault.OIDCTokenKeyring{Keyring: credentialKeyring.Keyring}
 	sessionKeyring := &vault.SessionKeyring{Keyring: credentialKeyring.Keyring}
+	mfaKeyring := &vault.MFAKeyring{Keyring: credentialKeyring.Keyring}
 
 	credentialsNames, err := credentialKeyring.Keys()
 	if err != nil {
@@ -127,8 +128,8 @@ func ListCommand(input ListCommandInput, awsConfigFile *vault.ConfigFile, keyrin
 
 	w := tabwriter.NewWriter(os.Stdout, 25, 4, 2, ' ', 0)
 
-	fmt.Fprintln(w, "Profile\tCredentials\tSessions\t")
-	fmt.Fprintln(w, "=======\t===========\t========\t")
+	fmt.Fprintln(w, "Profile\tCredentials\tSessions\tMFA\t")
+	fmt.Fprintln(w, "=======\t===========\t========\t===\t")
 
 	// list out known profiles first
 	for _, profileName := range awsConfigFile.ProfileNames() {
@@ -162,7 +163,15 @@ func ListCommand(input ListCommandInput, awsConfigFile *vault.ConfigFile, keyrin
 		}
 
 		if len(sessionLabels) > 0 {
-			fmt.Fprintf(w, "%s\t\n", strings.Join(sessionLabels, ", "))
+			fmt.Fprintf(w, "%s\t", strings.Join(sessionLabels, ", "))
+		} else {
+			fmt.Fprintf(w, "-\t")
+		}
+
+		// check MFA keyring
+		hasMFA, _ := mfaKeyring.Has(profileName)
+		if hasMFA {
+			fmt.Fprintf(w, "native\t\n")
 		} else {
 			fmt.Fprintf(w, "-\t\n")
 		}
@@ -174,14 +183,19 @@ func ListCommand(input ListCommandInput, awsConfigFile *vault.ConfigFile, keyrin
 	for _, credentialName := range credentialsNames {
 		_, ok := awsConfigFile.ProfileSection(credentialName)
 		if !ok {
-			fmt.Fprintf(w, "-\t%s\t-\t\n", credentialName)
+			hasMFA, _ := mfaKeyring.Has(credentialName)
+			if hasMFA {
+				fmt.Fprintf(w, "-\t%s\t-\tnative\t\n", credentialName)
+			} else {
+				fmt.Fprintf(w, "-\t%s\t-\t-\t\n", credentialName)
+			}
 		}
 	}
 
 	// show sessions that don't have profiles
 	sessionsWithoutProfiles := stringslice(allSessionLabels).remove(displayedSessionLabels)
 	for _, s := range sessionsWithoutProfiles {
-		fmt.Fprintf(w, "-\t-\t%s\t\n", s)
+		fmt.Fprintf(w, "-\t-\t%s\t-\t\n", s)
 	}
 
 	if err = w.Flush(); err != nil {

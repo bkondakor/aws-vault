@@ -126,6 +126,50 @@ func ConfigureGlobals(app *kingpin.Application) *AwsVault {
 		}
 		keyring.Debug = a.Debug
 		log.Printf("aws-vault %s", app.Model().Version)
+
+		// Initialize the native MFA provider
+		prompt.SetNativeMfaProvider(func(mfaSerial string) (string, error) {
+			kr, err := a.Keyring()
+			if err != nil {
+				return "", fmt.Errorf("failed to access keyring: %w", err)
+			}
+
+			// Try to find a profile that matches this MFA serial
+			// For now, we'll look through all profiles with MFA secrets
+			mfaKeyring := &vault.MFAKeyring{Keyring: kr}
+			profiles, err := mfaKeyring.Keys()
+			if err != nil {
+				return "", fmt.Errorf("failed to list MFA secrets: %w", err)
+			}
+
+			// Try to match by profile name from config
+			config, err := a.AwsConfigFile()
+			if err == nil {
+				for _, profileName := range profiles {
+					p, ok := config.ProfileSection(profileName)
+					if ok && p.MfaSerial == mfaSerial {
+						secret, err := mfaKeyring.Get(profileName)
+						if err != nil {
+							return "", fmt.Errorf("failed to get MFA secret for %s: %w", profileName, err)
+						}
+						return vault.GenerateTOTPCode(secret)
+					}
+				}
+			}
+
+			// If no match found, try the first profile with an MFA secret
+			// This is a fallback for simple cases
+			if len(profiles) > 0 {
+				secret, err := mfaKeyring.Get(profiles[0])
+				if err != nil {
+					return "", fmt.Errorf("failed to get MFA secret: %w", err)
+				}
+				return vault.GenerateTOTPCode(secret)
+			}
+
+			return "", fmt.Errorf("no MFA secret found for %s", mfaSerial)
+		})
+
 		return nil
 	})
 
